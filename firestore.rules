@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+  function ok() { return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().active == true; }
+  function admin() { return ok() && me().role == 'admin'; }
+  function mgr(d) { return ok() && me().role == 'manager' && me().dept == d; }
+  function can(p) { return ok() && me().get('perms', {}).get(p, me().role == 'manager' && p != 'del'); }
+  function inDept(d) { return ok() && d == me().get('dept', ''); }
+  function onlyDel() { return can('del') && inDept(resource.data.dept) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted']); }
+  function client(id) { return get(/databases/$(database)/documents/clients/$(id)).data; }
+  function canUse(id) { return admin() || (can('view') && inDept(client(id).dept)) || (ok() && client(id).owner == request.auth.uid); }
+
+  match /users/{id} {
+   allow read: if (request.auth != null && request.auth.uid == id) || admin() || (inDept(resource.data.dept) && (can('view') || can('addClient') || can('editTask')));
+   allow write: if admin();
+  }
+  match /clients/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.owner == request.auth.uid);
+   allow create: if admin() || (can('addClient') && inDept(request.resource.data.dept));
+   allow update: if admin() || onlyDel()
+     || (can('editClient') && inDept(resource.data.dept) && inDept(request.resource.data.dept) && keeps());
+  }
+  match /diaries/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.uid == request.auth.uid);
+   allow create: if ok() && request.resource.data.uid == request.auth.uid && request.resource.data.dept == me().get('dept','') && canUse(request.resource.data.clientId);
+   allow update: if admin() || onlyDel();
+  }
+  match /tasks/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.assignee == request.auth.uid);
+   allow create: if ok() && request.resource.data.createdBy == request.auth.uid && canUse(request.resource.data.clientId)
+     && request.resource.data.assignee in ['', client(request.resource.data.clientId).owner];
+   allow update: if admin() || onlyDel()
+     || (can('editTask') && inDept(resource.data.dept) && inDept(request.resource.data.dept) && keeps())
+     || (ok() && resource.data.assignee == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+  }
+  function keeps() { return request.resource.data.get('deleted', false) == resource.data.get('deleted', false); }
+  match /sections/{id} { allow read: if ok(); allow write: if admin(); }
+  match /settings/{id} { allow read: if ok(); allow write: if admin(); }
+  match /records/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.uid == request.auth.uid);
+   allow create: if ok() && request.resource.data.uid == request.auth.uid && request.resource.data.dept == me().get('dept','')
+     && (can('view') || get(/databases/$(database)/documents/sections/$(request.resource.data.section)).data.who == 'all');
+   allow update: if admin() || onlyDel();
+  }
+  match /work/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.lawyer == request.auth.uid);
+   allow create: if admin() || (can('editTask') && inDept(request.resource.data.dept))
+     || (ok() && request.resource.data.lawyer == request.auth.uid && inDept(request.resource.data.dept));
+   allow update: if admin() || onlyDel()
+     || (can('editTask') && inDept(resource.data.dept) && inDept(request.resource.data.dept) && keeps())
+     || (ok() && resource.data.lawyer == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done','finished']));
+  }
+  match /journal/{id} {
+   allow read: if admin() || (can('view') && inDept(resource.data.dept)) || (ok() && resource.data.uid == request.auth.uid);
+   allow create: if ok() && request.resource.data.uid == request.auth.uid && inDept(request.resource.data.dept);
+   allow update: if admin() || onlyDel();
+  }
+  match /log/{id} {
+   allow create: if ok() && request.resource.data.uid == request.auth.uid;
+   allow read: if admin();
+  }
+ }
+}
