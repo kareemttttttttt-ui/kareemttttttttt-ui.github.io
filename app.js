@@ -51,7 +51,7 @@ const pages={
  'الرئيسية':()=>{const today=iso(new Date()),open=S.work.filter(w=>!w.finished).sort((a,b)=>a.date.localeCompare(b.date)),late=open.filter(w=>w.date<today).length,T=S.tasks.filter(t=>t.status==='متأخرة'||!t.assignee);
   const ids=[...new Set(open.map(w=>w.lawyer))].sort((a,b)=>(b===me.id)-(a===me.id));
   const people=ids.map(id=>{const mine=open.filter(w=>w.lawyer===id);let n=0;
-    return `<h3>${id===me.id?'المطلوب منك':'المطلوب من '+e(mine[0].lawyerName)}</h3>`+mine.map(w=>String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean).map(x=>row(`<b>${++n}. ${e(x)}</b><br><small>${e([w.client,w.place].filter(Boolean).join(' | '))} | ${w.date<today?'متأخرة':w.date===today?'النهارده':'جاية'} - ${e(dayName(w.date))} ${e(w.date)}</small>`,w.date<today)).join('')).join('')}).join('');
+    return `<h3>${id===me.id?'المطلوب منك':'المطلوب من '+e(mine[0].lawyerName)}</h3>`+(can('del')?`<button data-delall="${e(id)}">مسح كل مهام ${e(mine[0].lawyerName)}</button>`:'')+mine.map(w=>String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean).map(x=>row(`<b>${++n}. ${e(x)}</b><br><small>${e([w.client,w.place].filter(Boolean).join(' | '))} | ${w.date<today?'متأخرة':w.date===today?'النهارده':'جاية'} - ${e(dayName(w.date))} ${e(w.date)}</small>`,w.date<today)).join('')+(can('del')?`<p><button data-del="work:${w.id}">مسح مهمة ${e(w.client)}</button></p>`:'')).join('')}).join('');
   return row(`العملاء: ${S.clients.length} | متابعات مفتوحة: ${open.length} | متأخرة: ${late} | خلصت: ${S.work.length-open.length}`)+(people+T.map(taskRow).join('')||'<p>مفيش متابعات مفتوحة.</p>')},
  'اليوميات':()=>`<form data-a="diary"><textarea name="text" required placeholder="كلمت العميل محمد، واتفقنا إن المعاينة يوم الأحد">${e(localStorage.getItem('draft'))}</textarea><select name="clientId">${opts(S.clients,'','حدد العميل تلقائيًا')}</select><button class="on">حلّل واعتمد</button></form>`+S.diaries.map(d=>row(`${e(d.day)} | ${e(d.author)}<br>${e(d.text)}<br>${tools('diaries',d.id)}`)).join(''),
  'المهام':()=>S.tasks.map(taskRow).join('')||'<p>سجل يومية وأول مهمة هتظهر هنا.</p>',
@@ -70,6 +70,13 @@ function workPage(){const l=filterWork(S.work,flt);let last='';
   <p>الأعمال: ${l.length} | خلصت: ${l.filter(w=>w.finished).length}</p>`+l.map(w=>{const head=w.date===last?'':`<h3>${e(dayName(w.date))} ${e(w.date)} - الأسبوع ${weekOf(w.date)}</h3>`;last=w.date;
   return head+row(`<b>${e(w.client)}</b> | ${e(w.place)} | ${e(w.lawyerName)}<br><span style="white-space:pre-line">${e(w.required)}</span>
   <form data-a="done" data-id="${w.id}"><textarea name="done" placeholder="ما تم في العمل">${e(w.done)}</textarea><label><input type="checkbox" name="finished" ${w.finished?'checked':''}> خلص</label><button>حفظ</button>${can('editTask')&&!w.finished?`<button type="button" data-next="${w.id}">رحّل لبكرة</button>`:''} ${tools('work',w.id)}</form>`,!w.finished&&w.date<iso(new Date()))}).join('')}
+const arc={month:'',uid:'',q:''};
+function archivePage(){const who=[...new Map(S.journal.map(j=>[j.uid,{id:j.uid,name:j.author}])).values()],q=norm(arc.q).trim();let last='';
+  const l=S.journal.filter(j=>(!arc.month||j.date.startsWith(arc.month))&&(!arc.uid||j.uid===arc.uid)).sort((a,b)=>b.date.localeCompare(a.date)||String(a.author).localeCompare(String(b.author)));
+  const out=l.map(j=>{const items=j.entries.filter(x=>!q||norm([x.client,x.place,x.done,x.need,x.file,j.author].filter(Boolean).join(' ')).includes(q));if(!items.length)return '';
+    const head=j.date===last?'':`<h3>${e(dayName(j.date))} ${e(j.date)}</h3>`;last=j.date;
+    return head+row(`<b>${e(j.author)}</b>`+items.map((x,i)=>`<p>${i+1}. <b>${e(x.client)}</b> ${e(x.place)}${x.file?' | ملف '+e(x.file):''}${x.done?'<br>ما تم: '+e(x.done):''}${x.need?'<br>المطلوب: '+e(x.need):''}${x.next?'<br>المتابعة: '+e(x.next):''}</p>`).join(''))}).join('');
+  return `<nav><input type="month" data-arc="month" value="${arc.month}"><select data-arc="uid">${opts(who,arc.uid,'كل الزملاء')}</select><input data-arc="q" value="${e(arc.q)}" placeholder="بحث باسم العميل أو أي كلمة"></nav>`+(out||'<p>مفيش يوميات.</p>')}
 const visible=()=>S.sections.filter(s=>can('view')||s.who==='all');
 function sectionPage(s){return `<form data-a="record" data-sec="${s.id}">${s.fields.map((f,i)=>`<input name="f${i}" placeholder="${e(f)}" required>`).join('')}<button class="on">إضافة</button></form>`
   +S.records.filter(r=>r.section===s.id).map(r=>row(s.fields.map((f,i)=>`${e(f)}: ${e(r.values[i])}`).join(' | ')+`<br><small>${e(r.author)}</small> ${tools('records',r.id)}`)).join('')}
@@ -91,17 +98,21 @@ function control(){const trash=Object.entries(S.all).flatMap(([col,l])=>l.filter
   +'<h3>المستخدمين</h3>'+S.all.users.map(u=>row(`${e(u.name)} | ${e(u.role)} | ${u.active?'مفعل':'موقوف'} <button data-edit="users:${u.id}">تعديل</button>`
     +(u.role==='admin'?'':`<form data-a="perms" data-uid="${u.id}">${Object.entries(PERMS).map(([p,l])=>`<label><input type="checkbox" name="${p}" ${can(p,u)?'checked':''}> ${l}</label>`).join('')}<button>حفظ الصلاحيات</button></form>`))).join('')
   +'<h3>سلة المحذوفات</h3>'+(trash.join('')||'<p>فاضية.</p>')+'<p><button data-backup="1">تنزيل نسخة احتياطية</button></p>'}
-function render(){const names=Object.keys(pages).filter(n=>n!=='المهام'&&(!['الإدارة','التحكم'].includes(n)||me.role==='admin')).concat('توزيع العمل',visible().map(s=>s.name));
+function render(){const names=Object.keys(pages).filter(n=>n!=='المهام'&&(!['الإدارة','التحكم'].includes(n)||me.role==='admin')).concat('توزيع العمل','أرشيف اليوميات',visible().map(s=>s.name));
  if(!names.includes(tab))tab=names[0];
- const page=tab==='اليوميات'?()=>journalPage(S,e,row,iso(new Date()),can('del'),month):tab==='توزيع العمل'?workPage:pages[tab]||(()=>sectionPage(visible().find(s=>s.name===tab)));
+ const page=tab==='اليوميات'?()=>journalPage(S,e,row,iso(new Date()),can('del'),month):tab==='توزيع العمل'?workPage:tab==='أرشيف اليوميات'?archivePage:pages[tab]||(()=>sectionPage(visible().find(s=>s.name===tab)));
  app.innerHTML=`<p>${e(me.name)}</p><nav>${names.map(n=>`<button data-tab="${n}" class="${n===tab?'on':''}">${e(n)}</button>`).join('')}<button data-tab="خروج">خروج</button></nav><p role="status"><b>${e(msg)}</b></p>`+editForm()+page();restoreDraft()}
 const say=m=>{msg=m;const p=app.querySelector('[role=status]');if(p)p.textContent=m};
 const fail=x=>say('حصل خطأ: '+(x.code||x.message));
-function login(err){app.innerHTML=`<h2>يوميات العمل الذكية</h2><p role="status">${e(err)}</p><form data-a="login"><input name="email" type="email" placeholder="الإيميل" required><input name="password" type="password" placeholder="كلمة المرور" required><button class="on">دخول</button></form>`}
+const STAFF={'أمنية':'omnia@office.app','ندى':'nada@office.app','فاطمة':'fatma@office.app','أميرة':'amira@office.app','محمد':'mohamed@office.app'};
+function login(err,who){const head=`<h2>يوميات العمل الذكية</h2><p role="status">${e(err)}</p>`;
+  if(!who){app.innerHTML=head+'<p>دوس على اسمك</p><nav>'+['كريم',...Object.keys(STAFF)].map(n=>`<button data-who="${n}">${n}</button>`).join('')+'</nav>';return}
+  app.innerHTML=head+`<h3>${e(who)}</h3><form data-a="login">${STAFF[who]?`<input name="email" type="hidden" value="${STAFF[who]}">`:'<input name="email" type="email" placeholder="الإيميل" required>'}<input name="password" type="password" placeholder="كلمة المرور" required><button class="on">دخول</button></form><p><button data-who="">رجوع</button></p>`}
 async function save(t,changes){
   const b=writeBatch(db);b.update(doc(db,'tasks',t.id),changes);b.set(doc(collection(db,'log')),log('تعديل مهمة: '+t.title));await b.commit();msg='تم الحفظ';await load();
 }
-app.onclick=async ev=>{const {add,csv,next,tab:t,auto,edit,del,restore,backup}=ev.target.dataset;
+app.onclick=async ev=>{if('who' in ev.target.dataset)return login('',ev.target.dataset.who);
+  const {add,csv,next,tab:t,auto,edit,del,restore,backup}=ev.target.dataset;
   try{
     if(add)addBlock(add);
     if(csv){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([toCSV(filterWork(S.work,flt))],{type:'text/csv'}));a.download='توزيع-العمل.csv';a.click()}
@@ -109,6 +120,9 @@ app.onclick=async ev=>{const {add,csv,next,tab:t,auto,edit,del,restore,backup}=e
     if(edit){editing=edit;render();scrollTo(0,0)}
     if(del||restore){if(del&&!confirm('تنقله لسلة المحذوفات؟'))return;const [col,id]=(del||restore).split(':');
       await updateDoc(doc(db,col,id),{deleted:!!del});await addDoc(collection(db,'log'),log((del?'مسح: ':'استرجاع: ')+col));await load()}
+    const {delall}=ev.target.dataset;
+    if(delall){const l=S.work.filter(w=>w.lawyer===delall&&!w.finished);if(!confirm('تمسح كل المهام المفتوحة ('+l.length+') لـ '+l[0].lawyerName+'؟'))return;
+      const b=writeBatch(db);l.forEach(w=>b.update(doc(db,'work',w.id),{deleted:true}));b.set(doc(collection(db,'log')),log('مسح كل مهام '+l[0].lawyerName));await b.commit();await load()}
     if(backup){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S.all)],{type:'application/json'}));a.download='backup-'+iso(new Date())+'.json';a.click()}
     if(t==='خروج'){msg='';return signOut(auth)}
     if(t){editing='';tab=t;msg='';render()}
@@ -117,7 +131,8 @@ app.onclick=async ev=>{const {add,csv,next,tab:t,auto,edit,del,restore,backup}=e
       if(!best)return say('مفيش موظف في القسم ده');
       await save(task,{assignee:best.id,reason:`أقل ضغط في القسم (${load_(best)} مهام مفتوحة)`})}
   }catch(x){fail(x)}};
-app.onchange=async ev=>{if('month' in ev.target.dataset){month=ev.target.value;return render()}
+app.onchange=async ev=>{const ak=ev.target.dataset.arc;if(ak){arc[ak]=ev.target.value;return render()}
+  if('month' in ev.target.dataset){month=ev.target.value;return render()}
   const k=ev.target.dataset.flt;if(k){flt[k]=ev.target.value;return render()}
   const {task,f}=ev.target.dataset;if(!task)return;
   try{await save(S.tasks.find(t=>t.id===task),{[f]:ev.target.value})}catch(x){fail(x)}};
