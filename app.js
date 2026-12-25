@@ -47,11 +47,14 @@ async function load(){
 }
 const taskRow=t=>row(`<b>${e(t.title)}</b><br>${e(t.client)} | ${e(S.users.find(u=>u.id===t.assignee)?.name||'بدون مسؤول')} | ${e(t.due)} | ${e(t.priority)}<br><small>${e(t.reason)}</small> ${tools('tasks',t.id)}<br>
 <select data-task="${t.id}" data-f="status">${opts(STATUSES,t.status)}</select> ${can('editTask')?`<select data-task="${t.id}" data-f="assignee">${opts(S.users.filter(u=>u.dept===t.dept),t.assignee,'بدون مسؤول')}</select> ${t.assignee?'':`<button data-auto="${t.id}">توزيع تلقائي</button>`}`:''}`,t.status==='متأخرة');
+const mark=(w,x,i)=>{const r=(w.results||[]).find(r=>r.t===x);
+  const m=(w.notes||[]).find(m=>m.t===x);
+  return (m?`<br>📝 ${e(m.note)}`:'')+(r?`<br>${r.ok?'✅ تمت':'❌ ماتمتش: '+e(r.why)}`:'')+(w.lawyer===me.id?`<br><button data-res="${w.id}" data-i="${i}" data-ok="1">✅ تمت</button> <button data-note="${w.id}" data-i="${i}">📝 ملاحظة</button> <button data-res="${w.id}" data-i="${i}" data-ok="0">❌ ماتمتش</button>`:'')};
 const pages={
  'الرئيسية':()=>{const today=iso(new Date()),open=S.work.filter(w=>!w.finished).sort((a,b)=>a.date.localeCompare(b.date)),late=open.filter(w=>w.date<today).length,T=S.tasks.filter(t=>t.status==='متأخرة'||!t.assignee);
   const ids=[...new Set(open.map(w=>w.lawyer))].sort((a,b)=>(b===me.id)-(a===me.id));
   const people=ids.map(id=>{const mine=open.filter(w=>w.lawyer===id);let n=0;
-    return `<h3>${id===me.id?'المطلوب منك':'المطلوب من '+e(mine[0].lawyerName)}</h3>`+(can('del')?`<button data-delall="${e(id)}">مسح كل مهام ${e(mine[0].lawyerName)}</button>`:'')+mine.map(w=>String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean).map(x=>row(`<b>${++n}. ${e(x)}</b><br><small>${e([w.client,w.place].filter(Boolean).join(' | '))} | ${w.date<today?'متأخرة':w.date===today?'النهارده':'جاية'} - ${e(dayName(w.date))} ${e(w.date)}</small>`,w.date<today)).join('')+(can('del')?`<p><button data-del="work:${w.id}">مسح مهمة ${e(w.client)}</button></p>`:'')).join('')}).join('');
+    return `<h3>${id===me.id?'المطلوب منك':'المطلوب من '+e(mine[0].lawyerName)}</h3>`+(can('del')?`<button data-delall="${e(id)}">مسح كل مهام ${e(mine[0].lawyerName)}</button>`:'')+mine.map(w=>String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean).map((x,i)=>row(`<b>${++n}. ${e(x)}</b>${mark(w,x,i)}<br><small>${e([w.client,w.place].filter(Boolean).join(' | '))} | ${w.date<today?'متأخرة':w.date===today?'النهارده':'جاية'} - ${e(dayName(w.date))} ${e(w.date)}</small>`,w.date<today)).join('')+(can('del')?`<p><button data-del="work:${w.id}">مسح مهمة ${e(w.client)}</button></p>`:'')).join('')}).join('');
   return row(`العملاء: ${S.clients.length} | متابعات مفتوحة: ${open.length} | متأخرة: ${late} | خلصت: ${S.work.length-open.length}`)+(people+T.map(taskRow).join('')||'<p>مفيش متابعات مفتوحة.</p>')},
  'اليوميات':()=>`<form data-a="diary"><textarea name="text" required placeholder="كلمت العميل محمد، واتفقنا إن المعاينة يوم الأحد">${e(localStorage.getItem('draft'))}</textarea><select name="clientId">${opts(S.clients,'','حدد العميل تلقائيًا')}</select><button class="on">حلّل واعتمد</button></form>`+S.diaries.map(d=>row(`${e(d.day)} | ${e(d.author)}<br>${e(d.text)}<br>${tools('diaries',d.id)}`)).join(''),
  'المهام':()=>S.tasks.map(taskRow).join('')||'<p>سجل يومية وأول مهمة هتظهر هنا.</p>',
@@ -71,8 +74,9 @@ function workPage(){const l=filterWork(S.work,flt);let last='';
   return head+row(`<b>${e(w.client)}</b> | ${e(w.place)} | ${e(w.lawyerName)}<br><span style="white-space:pre-line">${e(w.required)}</span>
   <form data-a="done" data-id="${w.id}"><textarea name="done" placeholder="ما تم في العمل">${e(w.done)}</textarea><label><input type="checkbox" name="finished" ${w.finished?'checked':''}> خلص</label><button>حفظ</button>${can('editTask')&&!w.finished?`<button type="button" data-next="${w.id}">رحّل لبكرة</button>`:''} ${tools('work',w.id)}</form>`,!w.finished&&w.date<iso(new Date()))}).join('')}
 const arc={month:'',uid:'',q:''};
-function archivePage(){const who=[...new Map(S.journal.map(j=>[j.uid,{id:j.uid,name:j.author}])).values()],q=norm(arc.q).trim();let last='';
-  const l=S.journal.filter(j=>(!arc.month||j.date.startsWith(arc.month))&&(!arc.uid||j.uid===arc.uid)).sort((a,b)=>b.date.localeCompare(a.date)||String(a.author).localeCompare(String(b.author)));
+function archivePage(){const J=S.journal.concat(S.work.flatMap(w=>(w.results||[]).map(r=>({uid:w.lawyer,author:w.lawyerName,date:r.day,entries:[{client:w.client,place:w.place,...(r.ok?{done:r.t}:{need:r.t+' (ماتمتش: '+r.why+')'})}]}))),S.work.flatMap(w=>(w.notes||[]).map(m=>({uid:w.lawyer,author:w.lawyerName,date:m.day,entries:[{client:w.client,place:w.place,done:'📝 '+m.t+': '+m.note}]}))));
+  const who=[...new Map(J.map(j=>[j.uid,{id:j.uid,name:j.author}])).values()],q=norm(arc.q).trim();let last='';
+  const l=J.filter(j=>(!arc.month||j.date.startsWith(arc.month))&&(!arc.uid||j.uid===arc.uid)).sort((a,b)=>b.date.localeCompare(a.date)||String(a.author).localeCompare(String(b.author)));
   const out=l.map(j=>{const items=j.entries.filter(x=>!q||norm([x.client,x.place,x.done,x.need,x.file,j.author].filter(Boolean).join(' ')).includes(q));if(!items.length)return '';
     const head=j.date===last?'':`<h3>${e(dayName(j.date))} ${e(j.date)}</h3>`;last=j.date;
     return head+row(`<b>${e(j.author)}</b>`+items.map((x,i)=>`<p>${i+1}. <b>${e(x.client)}</b> ${e(x.place)}${x.file?' | ملف '+e(x.file):''}${x.done?'<br>ما تم: '+e(x.done):''}${x.need?'<br>المطلوب: '+e(x.need):''}${x.next?'<br>المتابعة: '+e(x.next):''}</p>`).join(''))}).join('');
@@ -120,6 +124,17 @@ app.onclick=async ev=>{if('who' in ev.target.dataset)return login('',ev.target.d
     if(edit){editing=edit;render();scrollTo(0,0)}
     if(del||restore){if(del&&!confirm('تنقله لسلة المحذوفات؟'))return;const [col,id]=(del||restore).split(':');
       await updateDoc(doc(db,col,id),{deleted:!!del});await addDoc(collection(db,'log'),log((del?'مسح: ':'استرجاع: ')+col));await load()}
+    const {res,i,ok}=ev.target.dataset;
+    if(res){const w=S.work.find(w=>w.id===res),lines=String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean),t=lines[i];
+      let why='';if(ok!=='1'){why=(prompt('ليه ماتمتش؟')||'').trim();if(!why)return}
+      const results=(w.results||[]).filter(r=>r.t!==t).concat({t,ok:ok==='1',why,day:iso(new Date())});
+      await updateDoc(doc(db,'work',res),{results,done:results.map(r=>(r.ok?'✅ '+r.t:'❌ '+r.t+' - '+r.why)).join('\n'),finished:lines.every(l=>results.some(r=>r.t===l&&r.ok))});
+      msg='تم الحفظ';await load()}
+    const {note}=ev.target.dataset;
+    if(note){const w=S.work.find(w=>w.id===note),t=String(w.required||'').split('\n').map(x=>x.trim()).filter(Boolean)[i];
+      const v=prompt('اكتب ملاحظتك',(w.notes||[]).find(m=>m.t===t)?.note||'');if(v===null)return;
+      const notes=(w.notes||[]).filter(m=>m.t!==t).concat(v.trim()?{t,note:v.trim(),day:iso(new Date())}:[]);
+      await updateDoc(doc(db,'work',note),{notes});msg='تم الحفظ';await load()}
     const {delall}=ev.target.dataset;
     if(delall){const l=S.work.filter(w=>w.lawyer===delall&&!w.finished);if(!confirm('تمسح كل المهام المفتوحة ('+l.length+') لـ '+l[0].lawyerName+'؟'))return;
       const b=writeBatch(db);l.forEach(w=>b.update(doc(db,'work',w.id),{deleted:true}));b.set(doc(collection(db,'log')),log('مسح كل مهام '+l[0].lawyerName));await b.commit();await load()}
