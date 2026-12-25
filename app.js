@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,initializeAuth,inMemoryPersistence,signInWithEmailAndPassword,createUserWithEmailAndPassword,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,writeBatch,query,where,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig} from './config.js';
-import {analyze,iso} from './analyze.js';
+import {analyze,iso,norm} from './analyze.js';
 import {weekOf,dayName,filterWork,toCSV} from './work.js';
 import {parse,journalPage,addBlock,saveDraft,restoreDraft} from './journal.js';
 const app=document.getElementById('app');
@@ -32,6 +32,15 @@ async function load(){
   const sections=(await getDocs(collection(db,'sections'))).docs.map(d=>({id:d.id,...d.data()}));
   const cfg=(await getDoc(doc(db,'settings','app'))).data()||{};
   const records=await list('records','uid'), work=await list('work','lawyer'), journal=await list('journal','uid');
+  if(can('view')&&can('addClient')){
+    const key=n=>norm(n).replace(/\s+/g,' ').trim(), known=new Set(clients.map(c=>key(c.name||'')));
+    for(const j of journal.filter(j=>!j.deleted)) for(const x of j.entries){
+      const name=(x.client||'').trim(); if(!name||known.has(key(name)))continue;
+      known.add(key(name));
+      const c={name,phone:'',owner:j.uid,dept:j.dept||''};
+      try{const r=await addDoc(collection(db,'clients'),c);clients.push({id:r.id,...c})}catch(err){console.warn(err)}
+    }
+  }
   STATUSES=[...BASE,...(cfg.statuses||[])];
   const all={clients,tasks,diaries,records,sections,users,work,journal}, on=l=>l.filter(x=>!x.deleted);
   S={clients:on(clients),tasks:on(tasks),diaries:on(diaries),records:on(records),work:on(work),journal:on(journal),sections:on(sections),users:users.filter(u=>u.active),depts:cfg.depts||[],extra:cfg.statuses||[],all,logs:logs.slice(0,50)}; render();
@@ -39,11 +48,12 @@ async function load(){
 const taskRow=t=>row(`<b>${e(t.title)}</b><br>${e(t.client)} | ${e(S.users.find(u=>u.id===t.assignee)?.name||'بدون مسؤول')} | ${e(t.due)} | ${e(t.priority)}<br><small>${e(t.reason)}</small> ${tools('tasks',t.id)}<br>
 <select data-task="${t.id}" data-f="status">${opts(STATUSES,t.status)}</select> ${can('editTask')?`<select data-task="${t.id}" data-f="assignee">${opts(S.users.filter(u=>u.dept===t.dept),t.assignee,'بدون مسؤول')}</select> ${t.assignee?'':`<button data-auto="${t.id}">توزيع تلقائي</button>`}`:''}`,t.status==='متأخرة');
 const pages={
- 'الرئيسية':()=>{const T=S.tasks,done=T.filter(t=>t.status==='مكتملة').length,live=T.filter(t=>t.status!=='ملغاة').length,late=T.filter(t=>t.status==='متأخرة').length;
-  return row(`العملاء: ${S.clients.length} | المهام: ${T.length} | المكتملة: ${done} | المتأخرة: ${late} | الإنجاز: ${live?Math.round(done*100/live):0}%`)+'<h3>محتاج متابعة</h3>'+(T.filter(t=>t.status==='متأخرة'||!t.assignee).map(taskRow).join('')||'<p>مفيش حاجة متأخرة.</p>')},
+ 'الرئيسية':()=>{const today=iso(new Date()),open=S.work.filter(w=>!w.finished).sort((a,b)=>a.date.localeCompare(b.date)),late=open.filter(w=>w.date<today).length,T=S.tasks.filter(t=>t.status==='متأخرة'||!t.assignee);
+  return row(`العملاء: ${S.clients.length} | متابعات مفتوحة: ${open.length} | متأخرة: ${late} | خلصت: ${S.work.length-open.length}`)+'<h3>محتاج متابعة</h3>'
+  +(open.map(w=>row(`<b>${w.date<today?'متأخرة':w.date===today?'النهارده':'جاية'} - ${e(dayName(w.date))} ${e(w.date)}</b><br>${e(w.client)} | ${e(w.place)} | ${e(w.lawyerName)}<br><span style="white-space:pre-line">${e(w.required)}</span>`,w.date<today)).join('')+T.map(taskRow).join('')||'<p>مفيش متابعات مفتوحة.</p>')},
  'اليوميات':()=>`<form data-a="diary"><textarea name="text" required placeholder="كلمت العميل محمد، واتفقنا إن المعاينة يوم الأحد">${e(localStorage.getItem('draft'))}</textarea><select name="clientId">${opts(S.clients,'','حدد العميل تلقائيًا')}</select><button class="on">حلّل واعتمد</button></form>`+S.diaries.map(d=>row(`${e(d.day)} | ${e(d.author)}<br>${e(d.text)}<br>${tools('diaries',d.id)}`)).join(''),
  'المهام':()=>S.tasks.map(taskRow).join('')||'<p>سجل يومية وأول مهمة هتظهر هنا.</p>',
- 'العملاء':()=>(can('addClient')?`<form data-a="client"><input name="name" placeholder="اسم العميل" required><input name="phone" placeholder="الهاتف" inputmode="tel"><select name="owner" required>${opts(S.users,'','المسؤول')}</select><button class="on">إضافة عميل</button></form>`:'')+S.clients.map(c=>row(`<b>${e(c.name)}</b> | ${e(c.phone)} ${tools('clients',c.id)}<br>`+S.journal.flatMap(j=>j.entries.filter(x=>x.client===c.name).map(x=>e(j.date+': '+x.done))).concat(S.diaries.filter(d=>d.clientId===c.id).map(d=>e(d.day+': '+d.text))).join('<br>'))).join(''),
+ 'العملاء':()=>(can('addClient')?`<form data-a="client"><input name="name" placeholder="اسم العميل" required><input name="phone" placeholder="الهاتف" inputmode="tel"><select name="owner" required>${opts(S.users,'','المسؤول')}</select><button class="on">إضافة عميل</button></form>`:'')+S.clients.map(c=>row(`<b>${e(c.name)}</b> | ${e(c.phone)} ${tools('clients',c.id)}<br>`+S.journal.flatMap(j=>j.entries.filter(x=>norm(x.client).trim()===norm(c.name).trim()).map(x=>e(j.date+': '+x.done))).concat(S.diaries.filter(d=>d.clientId===c.id).map(d=>e(d.day+': '+d.text))).join('<br>'))).join(''),
  'الإدارة':()=>`<form data-a="user"><input name="name" placeholder="الاسم" required><input name="email" type="email" placeholder="الإيميل" required><input name="password" type="password" placeholder="كلمة مرور (8+)" minlength="8" required><input name="dept" placeholder="القسم" required><select name="role"><option value="employee">موظف</option><option value="manager">مدير</option></select><button class="on">إضافة مستخدم</button></form><h3>سجل النشاط</h3>`+S.logs.map(l=>row(`${e(l.name)}: ${e(l.action)}`)).join(''),
  'التحكم':()=>control()};
 const tools=(col,id)=>(me.role==='admin'||(col==='clients'&&can('editClient'))||((col==='tasks'||col==='work')&&can('editTask'))?`<button data-edit="${col}:${id}">تعديل</button> `:'')
@@ -79,7 +89,7 @@ function control(){const trash=Object.entries(S.all).flatMap(([col,l])=>l.filter
   +'<h3>المستخدمين</h3>'+S.all.users.map(u=>row(`${e(u.name)} | ${e(u.role)} | ${u.active?'مفعل':'موقوف'} <button data-edit="users:${u.id}">تعديل</button>`
     +(u.role==='admin'?'':`<form data-a="perms" data-uid="${u.id}">${Object.entries(PERMS).map(([p,l])=>`<label><input type="checkbox" name="${p}" ${can(p,u)?'checked':''}> ${l}</label>`).join('')}<button>حفظ الصلاحيات</button></form>`))).join('')
   +'<h3>سلة المحذوفات</h3>'+(trash.join('')||'<p>فاضية.</p>')+'<p><button data-backup="1">تنزيل نسخة احتياطية</button></p>'}
-function render(){const names=Object.keys(pages).filter(n=>!['الإدارة','التحكم'].includes(n)||me.role==='admin').concat('توزيع العمل',visible().map(s=>s.name));
+function render(){const names=Object.keys(pages).filter(n=>n!=='المهام'&&(!['الإدارة','التحكم'].includes(n)||me.role==='admin')).concat('توزيع العمل',visible().map(s=>s.name));
  if(!names.includes(tab))tab=names[0];
  const page=tab==='اليوميات'?()=>journalPage(S,e,row,iso(new Date()),can('del'),month):tab==='توزيع العمل'?workPage:pages[tab]||(()=>sectionPage(visible().find(s=>s.name===tab)));
  app.innerHTML=`<p>${e(me.name)}</p><nav>${names.map(n=>`<button data-tab="${n}" class="${n===tab?'on':''}">${e(n)}</button>`).join('')}<button data-tab="خروج">خروج</button></nav><p role="status"><b>${e(msg)}</b></p>`+editForm()+page();restoreDraft()}
